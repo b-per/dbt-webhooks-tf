@@ -61,6 +61,20 @@ resource "google_secret_manager_secret_version" "github_token" {
   secret_data = var.github_token
 }
 
+resource "google_secret_manager_secret" "splunk_hec_token" {
+  count     = var.splunk_hec_url != "" ? 1 : 0
+  secret_id = "${var.name}-splunk-hec-token"
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_version" "splunk_hec_token" {
+  count       = var.splunk_hec_url != "" ? 1 : 0
+  secret      = google_secret_manager_secret.splunk_hec_token[0].id
+  secret_data = var.splunk_hec_token
+}
+
 # --- Service Account ---
 
 resource "google_service_account" "proxy" {
@@ -82,6 +96,13 @@ resource "google_secret_manager_secret_iam_member" "webhook_hmac" {
 
 resource "google_secret_manager_secret_iam_member" "github_token" {
   secret_id = google_secret_manager_secret.github_token.secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.proxy.email}"
+}
+
+resource "google_secret_manager_secret_iam_member" "splunk_hec_token" {
+  count     = var.splunk_hec_url != "" ? 1 : 0
+  secret_id = google_secret_manager_secret.splunk_hec_token[0].secret_id
   role      = "roles/secretmanager.secretAccessor"
   member    = "serviceAccount:${google_service_account.proxy.email}"
 }
@@ -113,12 +134,15 @@ resource "google_cloudfunctions2_function" "proxy" {
     ingress_settings      = "ALLOW_ALL"
     service_account_email = google_service_account.proxy.email
 
-    environment_variables = {
-      DBT_HOST        = var.dbt_host
-      GITHUB_REPO     = var.github_repo
-      CONSUMER_CONFIG = var.consumer_config
-      LOG_LEVEL       = var.log_level
-    }
+    environment_variables = merge(
+      {
+        DBT_HOST        = var.dbt_host
+        GITHUB_REPO     = var.github_repo
+        CONSUMER_CONFIG = var.consumer_config
+        LOG_LEVEL       = var.log_level
+      },
+      var.splunk_hec_url != "" ? { SPLUNK_HEC_URL = var.splunk_hec_url } : {}
+    )
 
     secret_environment_variables {
       key        = "DBT_API_TOKEN"
@@ -140,15 +164,27 @@ resource "google_cloudfunctions2_function" "proxy" {
       secret     = google_secret_manager_secret.github_token.secret_id
       version    = "latest"
     }
+
+    dynamic "secret_environment_variables" {
+      for_each = var.splunk_hec_url != "" ? toset(["enabled"]) : toset([])
+      content {
+        key        = "SPLUNK_HEC_TOKEN"
+        project_id = var.project_id
+        secret     = google_secret_manager_secret.splunk_hec_token[0].secret_id
+        version    = "latest"
+      }
+    }
   }
 
   depends_on = [
     google_secret_manager_secret_version.dbt_api_token,
     google_secret_manager_secret_version.webhook_hmac,
     google_secret_manager_secret_version.github_token,
+    google_secret_manager_secret_version.splunk_hec_token,
     google_secret_manager_secret_iam_member.dbt_api_token,
     google_secret_manager_secret_iam_member.webhook_hmac,
     google_secret_manager_secret_iam_member.github_token,
+    google_secret_manager_secret_iam_member.splunk_hec_token,
   ]
 }
 

@@ -24,6 +24,8 @@ resource "aws_secretsmanager_secret_version" "proxy" {
     DBT_API_TOKEN           = var.dbt_api_token
     DBT_WEBHOOK_HMAC_SECRET = var.webhook_hmac_secret
     GITHUB_TOKEN            = var.github_token
+    SPLUNK_HEC_URL          = var.splunk_hec_url
+    SPLUNK_HEC_TOKEN        = var.splunk_hec_token
   })
 }
 

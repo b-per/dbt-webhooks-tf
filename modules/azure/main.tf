@@ -75,14 +75,14 @@ data "azurerm_storage_account_sas" "func" {
 # --- Key Vault ---
 
 resource "azurerm_key_vault" "proxy" {
-  name                      = "kv-${substr(local.clean_name, 0, 20)}"
-  resource_group_name       = var.resource_group_name
-  location                  = var.location
-  tenant_id                 = data.azurerm_client_config.current.tenant_id
-  sku_name                  = "standard"
+  name                       = "kv-${substr(local.clean_name, 0, 20)}"
+  resource_group_name        = var.resource_group_name
+  location                   = var.location
+  tenant_id                  = data.azurerm_client_config.current.tenant_id
+  sku_name                   = "standard"
   rbac_authorization_enabled = true
-  purge_protection_enabled  = false
-  tags                      = var.tags
+  purge_protection_enabled   = false
+  tags                       = var.tags
 }
 
 resource "azurerm_role_assignment" "deployer_kv" {
@@ -108,6 +108,14 @@ resource "azurerm_key_vault_secret" "webhook_hmac" {
 resource "azurerm_key_vault_secret" "github_token" {
   name         = "github-token"
   value        = var.github_token
+  key_vault_id = azurerm_key_vault.proxy.id
+  depends_on   = [azurerm_role_assignment.deployer_kv]
+}
+
+resource "azurerm_key_vault_secret" "splunk_hec_token" {
+  count        = var.splunk_hec_url != "" ? 1 : 0
+  name         = "splunk-hec-token"
+  value        = var.splunk_hec_token
   key_vault_id = azurerm_key_vault.proxy.id
   depends_on   = [azurerm_role_assignment.deployer_kv]
 }
@@ -157,6 +165,8 @@ resource "azurerm_linux_function_app" "proxy" {
     DBT_API_TOKEN           = "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.dbt_api_token.versionless_id})"
     DBT_WEBHOOK_HMAC_SECRET = "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.webhook_hmac.versionless_id})"
     GITHUB_TOKEN            = "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.github_token.versionless_id})"
+    SPLUNK_HEC_URL          = var.splunk_hec_url
+    SPLUNK_HEC_TOKEN        = var.splunk_hec_url != "" ? "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.splunk_hec_token[0].versionless_id})" : ""
   }
 
   tags = var.tags

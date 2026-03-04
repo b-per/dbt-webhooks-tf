@@ -9,6 +9,7 @@ import os
 from config import load_routes
 from dbt_cloud import get_run_details
 from consumers.github import dispatch_workflow
+from consumers.splunk import handle as handle_splunk
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -50,6 +51,9 @@ def handle_event(payload: dict, raw_body: bytes, auth_header: str) -> dict:
     for route in matched:
         if route.consumer == "github":
             result = dispatch_workflow(route=route, payload=payload, run_details=run_details)
+            results.append(result)
+        elif route.consumer == "splunk":
+            result = handle_splunk(route=route, payload=payload, run_details=run_details)
             results.append(result)
         else:
             logger.warning("Unknown consumer: %s", route.consumer)

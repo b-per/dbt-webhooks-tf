@@ -227,6 +227,43 @@ The proxy routes events based on a JSON config passed as an environment variable
 - Multiple routes can match a single event
 - Override defaults by setting the `consumer_routes` variable in the core module
 
+### Available Consumers
+
+| Consumer | Action | Description |
+|----------|--------|-------------|
+| `github` | `update_check_run` | Updates a GitHub check run (for merge queue CI flow) |
+| `github` | `create_failure_issue` | Creates a GitHub issue with optional AI analysis |
+| `splunk` | `send_model_info` | Sends per-model execution data to Splunk HEC via Discovery API |
+
+### Splunk Consumer
+
+The Splunk consumer calls the [dbt Cloud Discovery API](https://docs.getdbt.com/docs/dbt-cloud-apis/discovery-api) to fetch model-level execution details (name, execution time, status) and sends each model as an individual event to Splunk via [HTTP Event Collector](https://docs.splunk.com/Documentation/Splunk/latest/Data/UsetheHTTPEventCollector).
+
+To enable, add a route and provide Splunk credentials:
+
+```hcl
+module "proxy" {
+  source = "github.com/b-per/tf-dbt-webhooks//modules/aws"
+  # ... other vars ...
+
+  splunk_hec_url   = "https://splunk.example.com:8088/services/collector"
+  splunk_hec_token = var.splunk_hec_token
+}
+
+module "core" {
+  # ... other vars ...
+
+  consumer_routes = [
+    {
+      event_type = "job.run.completed"
+      job_ids    = []
+      consumer   = "splunk"
+      action     = "send_model_info"
+    },
+  ]
+}
+```
+
 ## Modules Reference
 
 | Module | Description |

@@ -45,6 +45,19 @@ variable "webhook_hmac_secret" {
   default     = ""
 }
 
+variable "splunk_hec_url" {
+  description = "Splunk HTTP Event Collector URL"
+  type        = string
+  default     = ""
+}
+
+variable "splunk_hec_token" {
+  description = "Splunk HEC token"
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
 variable "consumer_config" {
   description = "JSON consumer routing config"
   type        = string
