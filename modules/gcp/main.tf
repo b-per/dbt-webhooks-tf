@@ -27,7 +27,9 @@ resource "google_storage_bucket_object" "proxy" {
 
 resource "google_secret_manager_secret" "dbt_api_token" {
   secret_id = "${var.name}-dbt-api-token"
-  replication { auto {} }
+  replication {
+    auto {}
+  }
 }
 
 resource "google_secret_manager_secret_version" "dbt_api_token" {
@@ -37,7 +39,9 @@ resource "google_secret_manager_secret_version" "dbt_api_token" {
 
 resource "google_secret_manager_secret" "webhook_hmac" {
   secret_id = "${var.name}-webhook-hmac"
-  replication { auto {} }
+  replication {
+    auto {}
+  }
 }
 
 resource "google_secret_manager_secret_version" "webhook_hmac" {
@@ -47,7 +51,9 @@ resource "google_secret_manager_secret_version" "webhook_hmac" {
 
 resource "google_secret_manager_secret" "github_token" {
   secret_id = "${var.name}-github-token"
-  replication { auto {} }
+  replication {
+    auto {}
+  }
 }
 
 resource "google_secret_manager_secret_version" "github_token" {
