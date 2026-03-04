@@ -1,5 +1,6 @@
 locals {
-  source_dir = var.source_dir != null ? var.source_dir : "${path.module}/../../src/proxy"
+  source_dir           = var.source_dir != null ? var.source_dir : "${path.module}/../../src/proxy"
+  consumer_secret_keys = nonsensitive(toset(keys(var.consumer_secrets)))
 }
 
 # --- Package source ---
@@ -61,18 +62,18 @@ resource "google_secret_manager_secret_version" "github_token" {
   secret_data = var.github_token
 }
 
-resource "google_secret_manager_secret" "splunk_hec_token" {
-  count     = var.splunk_hec_url != "" ? 1 : 0
-  secret_id = "${var.name}-splunk-hec-token"
+resource "google_secret_manager_secret" "consumer" {
+  for_each  = local.consumer_secret_keys
+  secret_id = "${var.name}-${lower(replace(each.key, "_", "-"))}"
   replication {
     auto {}
   }
 }
 
-resource "google_secret_manager_secret_version" "splunk_hec_token" {
-  count       = var.splunk_hec_url != "" ? 1 : 0
-  secret      = google_secret_manager_secret.splunk_hec_token[0].id
-  secret_data = var.splunk_hec_token
+resource "google_secret_manager_secret_version" "consumer" {
+  for_each    = local.consumer_secret_keys
+  secret      = google_secret_manager_secret.consumer[each.key].id
+  secret_data = var.consumer_secrets[each.key]
 }
 
 # --- Service Account ---
@@ -100,9 +101,9 @@ resource "google_secret_manager_secret_iam_member" "github_token" {
   member    = "serviceAccount:${google_service_account.proxy.email}"
 }
 
-resource "google_secret_manager_secret_iam_member" "splunk_hec_token" {
-  count     = var.splunk_hec_url != "" ? 1 : 0
-  secret_id = google_secret_manager_secret.splunk_hec_token[0].secret_id
+resource "google_secret_manager_secret_iam_member" "consumer" {
+  for_each  = local.consumer_secret_keys
+  secret_id = google_secret_manager_secret.consumer[each.key].secret_id
   role      = "roles/secretmanager.secretAccessor"
   member    = "serviceAccount:${google_service_account.proxy.email}"
 }
@@ -141,7 +142,7 @@ resource "google_cloudfunctions2_function" "proxy" {
         CONSUMER_CONFIG = var.consumer_config
         LOG_LEVEL       = var.log_level
       },
-      var.splunk_hec_url != "" ? { SPLUNK_HEC_URL = var.splunk_hec_url } : {}
+      var.consumer_env_vars,
     )
 
     secret_environment_variables {
@@ -166,11 +167,11 @@ resource "google_cloudfunctions2_function" "proxy" {
     }
 
     dynamic "secret_environment_variables" {
-      for_each = var.splunk_hec_url != "" ? toset(["enabled"]) : toset([])
+      for_each = local.consumer_secret_keys
       content {
-        key        = "SPLUNK_HEC_TOKEN"
+        key        = secret_environment_variables.value
         project_id = var.project_id
-        secret     = google_secret_manager_secret.splunk_hec_token[0].secret_id
+        secret     = google_secret_manager_secret.consumer[secret_environment_variables.value].secret_id
         version    = "latest"
       }
     }
@@ -180,11 +181,11 @@ resource "google_cloudfunctions2_function" "proxy" {
     google_secret_manager_secret_version.dbt_api_token,
     google_secret_manager_secret_version.webhook_hmac,
     google_secret_manager_secret_version.github_token,
-    google_secret_manager_secret_version.splunk_hec_token,
+    google_secret_manager_secret_version.consumer,
     google_secret_manager_secret_iam_member.dbt_api_token,
     google_secret_manager_secret_iam_member.webhook_hmac,
     google_secret_manager_secret_iam_member.github_token,
-    google_secret_manager_secret_iam_member.splunk_hec_token,
+    google_secret_manager_secret_iam_member.consumer,
   ]
 }
 

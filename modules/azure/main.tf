@@ -1,6 +1,7 @@
 locals {
-  source_dir = var.source_dir != null ? var.source_dir : "${path.module}/../../src/proxy"
-  clean_name = replace(var.name, "-", "")
+  source_dir           = var.source_dir != null ? var.source_dir : "${path.module}/../../src/proxy"
+  clean_name           = replace(var.name, "-", "")
+  consumer_secret_keys = nonsensitive(toset(keys(var.consumer_secrets)))
 }
 
 data "azurerm_client_config" "current" {}
@@ -112,10 +113,10 @@ resource "azurerm_key_vault_secret" "github_token" {
   depends_on   = [azurerm_role_assignment.deployer_kv]
 }
 
-resource "azurerm_key_vault_secret" "splunk_hec_token" {
-  count        = var.splunk_hec_url != "" ? 1 : 0
-  name         = "splunk-hec-token"
-  value        = var.splunk_hec_token
+resource "azurerm_key_vault_secret" "consumer" {
+  for_each     = local.consumer_secret_keys
+  name         = lower(replace(each.key, "_", "-"))
+  value        = var.consumer_secrets[each.key]
   key_vault_id = azurerm_key_vault.proxy.id
   depends_on   = [azurerm_role_assignment.deployer_kv]
 }
@@ -151,23 +152,25 @@ resource "azurerm_linux_function_app" "proxy" {
     ftps_state = "Disabled"
   }
 
-  app_settings = {
-    WEBSITE_RUN_FROM_PACKAGE       = "https://${azurerm_storage_account.func.name}.blob.core.windows.net/${azurerm_storage_container.deployments.name}/${azurerm_storage_blob.proxy.name}${data.azurerm_storage_account_sas.func.sas}"
-    FUNCTIONS_WORKER_RUNTIME       = "python"
-    AzureWebJobsFeatureFlags       = "EnableWorkerIndexing"
-    SCM_DO_BUILD_DURING_DEPLOYMENT = "0"
+  app_settings = merge(
+    {
+      WEBSITE_RUN_FROM_PACKAGE       = "https://${azurerm_storage_account.func.name}.blob.core.windows.net/${azurerm_storage_container.deployments.name}/${azurerm_storage_blob.proxy.name}${data.azurerm_storage_account_sas.func.sas}"
+      FUNCTIONS_WORKER_RUNTIME       = "python"
+      AzureWebJobsFeatureFlags       = "EnableWorkerIndexing"
+      SCM_DO_BUILD_DURING_DEPLOYMENT = "0"
 
-    DBT_HOST        = var.dbt_host
-    GITHUB_REPO     = var.github_repo
-    CONSUMER_CONFIG = var.consumer_config
-    LOG_LEVEL       = var.log_level
+      DBT_HOST        = var.dbt_host
+      GITHUB_REPO     = var.github_repo
+      CONSUMER_CONFIG = var.consumer_config
+      LOG_LEVEL       = var.log_level
 
-    DBT_API_TOKEN           = "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.dbt_api_token.versionless_id})"
-    DBT_WEBHOOK_HMAC_SECRET = "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.webhook_hmac.versionless_id})"
-    GITHUB_TOKEN            = "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.github_token.versionless_id})"
-    SPLUNK_HEC_URL          = var.splunk_hec_url
-    SPLUNK_HEC_TOKEN        = var.splunk_hec_url != "" ? "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.splunk_hec_token[0].versionless_id})" : ""
-  }
+      DBT_API_TOKEN           = "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.dbt_api_token.versionless_id})"
+      DBT_WEBHOOK_HMAC_SECRET = "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.webhook_hmac.versionless_id})"
+      GITHUB_TOKEN            = "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.github_token.versionless_id})"
+    },
+    var.consumer_env_vars,
+    { for k in local.consumer_secret_keys : k => "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.consumer[k].versionless_id})" },
+  )
 
   tags = var.tags
 }

@@ -8,11 +8,24 @@ import os
 
 from config import load_routes
 from dbt_cloud import get_run_details
-from consumers.github import dispatch_workflow
+from consumers.github import handle as handle_github
 from consumers.splunk import handle as handle_splunk
+from consumers.datadog import handle as handle_datadog
+from consumers.pagerduty import handle as handle_pagerduty
+from consumers.slack import handle as handle_slack
+from consumers.teams import handle as handle_teams
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
+
+CONSUMER_HANDLERS = {
+    "github": handle_github,
+    "splunk": handle_splunk,
+    "datadog": handle_datadog,
+    "pagerduty": handle_pagerduty,
+    "slack": handle_slack,
+    "teams": handle_teams,
+}
 
 
 def verify_hmac(payload: bytes, signature: str, secret: str) -> bool:
@@ -49,11 +62,9 @@ def handle_event(payload: dict, raw_body: bytes, auth_header: str) -> dict:
 
     results = []
     for route in matched:
-        if route.consumer == "github":
-            result = dispatch_workflow(route=route, payload=payload, run_details=run_details)
-            results.append(result)
-        elif route.consumer == "splunk":
-            result = handle_splunk(route=route, payload=payload, run_details=run_details)
+        handler = CONSUMER_HANDLERS.get(route.consumer)
+        if handler:
+            result = handler(route=route, payload=payload, run_details=run_details)
             results.append(result)
         else:
             logger.warning("Unknown consumer: %s", route.consumer)

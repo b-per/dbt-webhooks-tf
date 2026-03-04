@@ -96,6 +96,9 @@ module "proxy" {
   github_repo     = "my-org/my-repo"
   consumer_config = module.core.consumer_config
   webhook_hmac_secret = module.core.webhook_hmac_secret
+
+  consumer_env_vars = { SPLUNK_HEC_URL = var.splunk_hec_url }
+  consumer_secrets  = { SPLUNK_HEC_TOKEN = var.splunk_hec_token }
 }
 
 module "core" {
@@ -130,6 +133,9 @@ module "proxy" {
   github_repo     = "my-org/my-repo"
   consumer_config = module.core.consumer_config
   webhook_hmac_secret = module.core.webhook_hmac_secret
+
+  consumer_env_vars = { SPLUNK_HEC_URL = var.splunk_hec_url }
+  consumer_secrets  = { SPLUNK_HEC_TOKEN = var.splunk_hec_token }
 }
 
 module "core" {
@@ -164,6 +170,9 @@ module "proxy" {
   github_repo     = "my-org/my-repo"
   consumer_config = module.core.consumer_config
   webhook_hmac_secret = module.core.webhook_hmac_secret
+
+  consumer_env_vars = { SPLUNK_HEC_URL = var.splunk_hec_url }
+  consumer_secrets  = { SPLUNK_HEC_TOKEN = var.splunk_hec_token }
 }
 
 module "core" {
@@ -229,25 +238,72 @@ The proxy routes events based on a JSON config passed as an environment variable
 
 ### Available Consumers
 
-| Consumer | Action | Description |
-|----------|--------|-------------|
-| `github` | `update_check_run` | Updates a GitHub check run (for merge queue CI flow) |
-| `github` | `create_failure_issue` | Creates a GitHub issue with optional AI analysis |
-| `splunk` | `send_model_info` | Sends per-model execution data to Splunk HEC via Discovery API |
+| Consumer | Action | Env Vars (secret) | Env Vars (plain) | Description |
+|----------|--------|--------------------|-------------------|-------------|
+| `github` | `update_check_run` | — | — | Updates a GitHub check run (for merge queue CI flow) |
+| `github` | `create_failure_issue` | — | — | Creates a GitHub issue with optional AI analysis |
+| `splunk` | `send_model_info` | `SPLUNK_HEC_TOKEN` | `SPLUNK_HEC_URL` | Sends per-model execution data to Splunk HEC via Discovery API |
+| `datadog` | `send_model_info` | `DATADOG_API_KEY` | `DATADOG_SITE` | Sends per-model execution data to Datadog Logs API |
+| `pagerduty` | `create_incident` | `PAGERDUTY_ROUTING_KEY` | — | Creates a PagerDuty incident, dedup by run ID |
+| `slack` | `post_run_summary` | `SLACK_WEBHOOK_URL` | — | Posts a Block Kit message to a Slack channel |
+| `teams` | `post_run_summary` | `TEAMS_WEBHOOK_URL` | — | Posts an Adaptive Card to a Teams channel |
 
-### Splunk Consumer
+### Consumer Configuration
 
-The Splunk consumer calls the [dbt Cloud Discovery API](https://docs.getdbt.com/docs/dbt-cloud-apis/discovery-api) to fetch model-level execution details (name, execution time, status) and sends each model as an individual event to Splunk via [HTTP Event Collector](https://docs.splunk.com/Documentation/Splunk/latest/Data/UsetheHTTPEventCollector).
+Consumers beyond GitHub require additional credentials passed via `consumer_secrets` (sensitive values stored in the cloud provider's secret manager) and `consumer_env_vars` (plain-text environment variables). Only include the env vars for the consumers you actually use — you can enable one, several, or all of them. Each consumer only needs its own env vars (see the table above).
 
-To enable, add a route and provide Splunk credentials:
+#### Example: Slack + PagerDuty only
 
 ```hcl
 module "proxy" {
   source = "github.com/b-per/tf-dbt-webhooks//modules/aws"
   # ... other vars ...
 
-  splunk_hec_url   = "https://splunk.example.com:8088/services/collector"
-  splunk_hec_token = var.splunk_hec_token
+  consumer_secrets = {
+    SLACK_WEBHOOK_URL     = var.slack_webhook_url
+    PAGERDUTY_ROUTING_KEY = var.pagerduty_routing_key
+  }
+}
+
+module "core" {
+  # ... other vars ...
+
+  consumer_routes = [
+    {
+      event_type = "job.run.completed"
+      job_ids    = []
+      consumer   = "slack"
+      action     = "post_run_summary"
+    },
+    {
+      event_type = "job.run.errored"
+      job_ids    = []
+      consumer   = "pagerduty"
+      action     = "create_incident"
+    },
+  ]
+}
+```
+
+#### Example: all consumers
+
+```hcl
+module "proxy" {
+  source = "github.com/b-per/tf-dbt-webhooks//modules/aws"
+  # ... other vars ...
+
+  consumer_env_vars = {
+    SPLUNK_HEC_URL = "https://splunk.example.com:8088/services/collector"
+    DATADOG_SITE   = "datadoghq.com"
+  }
+
+  consumer_secrets = {
+    SPLUNK_HEC_TOKEN      = var.splunk_hec_token
+    DATADOG_API_KEY       = var.datadog_api_key
+    SLACK_WEBHOOK_URL     = var.slack_webhook_url
+    TEAMS_WEBHOOK_URL     = var.teams_webhook_url
+    PAGERDUTY_ROUTING_KEY = var.pagerduty_routing_key
+  }
 }
 
 module "core" {
@@ -259,6 +315,24 @@ module "core" {
       job_ids    = []
       consumer   = "splunk"
       action     = "send_model_info"
+    },
+    {
+      event_type = "job.run.completed"
+      job_ids    = []
+      consumer   = "datadog"
+      action     = "send_model_info"
+    },
+    {
+      event_type = "job.run.errored"
+      job_ids    = []
+      consumer   = "pagerduty"
+      action     = "create_incident"
+    },
+    {
+      event_type = "job.run.completed"
+      job_ids    = []
+      consumer   = "slack"
+      action     = "post_run_summary"
     },
   ]
 }

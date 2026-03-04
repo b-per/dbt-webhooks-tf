@@ -11,7 +11,8 @@ from dbt_cloud import parse_cause
 logger = logging.getLogger(__name__)
 
 
-def dispatch_workflow(route: object, payload: dict, run_details: dict) -> dict:
+def handle(route: object, payload: dict, run_details: dict) -> dict:
+    """Handle GitHub consumer actions."""
     github_token = os.environ.get("GITHUB_TOKEN", "")
     github_repo = os.environ.get("GITHUB_REPO", "")  # "owner/repo"
 

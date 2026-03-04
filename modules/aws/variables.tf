@@ -34,17 +34,17 @@ variable "webhook_hmac_secret" {
   default     = ""
 }
 
-variable "splunk_hec_url" {
-  description = "Splunk HTTP Event Collector URL"
-  type        = string
-  default     = ""
+variable "consumer_secrets" {
+  description = "Secret environment variables for consumers (e.g. SPLUNK_HEC_TOKEN, DATADOG_API_KEY)"
+  type        = map(string)
+  sensitive   = true
+  default     = {}
 }
 
-variable "splunk_hec_token" {
-  description = "Splunk HEC token"
-  type        = string
-  sensitive   = true
-  default     = ""
+variable "consumer_env_vars" {
+  description = "Non-secret environment variables for consumers (e.g. DATADOG_SITE)"
+  type        = map(string)
+  default     = {}
 }
 
 variable "consumer_config" {

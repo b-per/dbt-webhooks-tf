@@ -20,13 +20,14 @@ resource "aws_secretsmanager_secret" "proxy" {
 
 resource "aws_secretsmanager_secret_version" "proxy" {
   secret_id = aws_secretsmanager_secret.proxy.id
-  secret_string = jsonencode({
-    DBT_API_TOKEN           = var.dbt_api_token
-    DBT_WEBHOOK_HMAC_SECRET = var.webhook_hmac_secret
-    GITHUB_TOKEN            = var.github_token
-    SPLUNK_HEC_URL          = var.splunk_hec_url
-    SPLUNK_HEC_TOKEN        = var.splunk_hec_token
-  })
+  secret_string = jsonencode(merge(
+    {
+      DBT_API_TOKEN           = var.dbt_api_token
+      DBT_WEBHOOK_HMAC_SECRET = var.webhook_hmac_secret
+      GITHUB_TOKEN            = var.github_token
+    },
+    var.consumer_secrets,
+  ))
 }
 
 # --- IAM ---
@@ -86,13 +87,16 @@ resource "aws_lambda_function" "proxy" {
   tags             = var.tags
 
   environment {
-    variables = {
-      SECRET_ARN      = aws_secretsmanager_secret.proxy.arn
-      DBT_HOST        = var.dbt_host
-      GITHUB_REPO     = var.github_repo
-      CONSUMER_CONFIG = var.consumer_config
-      LOG_LEVEL       = var.log_level
-    }
+    variables = merge(
+      {
+        SECRET_ARN      = aws_secretsmanager_secret.proxy.arn
+        DBT_HOST        = var.dbt_host
+        GITHUB_REPO     = var.github_repo
+        CONSUMER_CONFIG = var.consumer_config
+        LOG_LEVEL       = var.log_level
+      },
+      var.consumer_env_vars,
+    )
   }
 
   depends_on = [
