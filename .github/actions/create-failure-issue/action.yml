@@ -37,6 +37,9 @@ inputs:
   ai_api_key:
     description: "API key for the AI provider"
     required: false
+  dbt_prod_env_id:
+    description: "dbt Cloud production environment ID (for dbt-mcp AI analysis)"
+    required: false
   issue_labels:
     description: "Comma-separated list of labels for the issue"
     required: false
@@ -53,52 +56,25 @@ outputs:
 runs:
   using: "composite"
   steps:
+    - name: Set up uv
+      if: inputs.ai_provider != 'none' && inputs.ai_api_key != ''
+      uses: astral-sh/setup-uv@v5
+
     - name: Analyze failure with AI
       id: ai-analysis
       if: inputs.ai_provider != 'none' && inputs.ai_api_key != ''
+      continue-on-error: true
       shell: bash
       env:
         AI_PROVIDER: ${{ inputs.ai_provider }}
         AI_API_KEY: ${{ inputs.ai_api_key }}
         DBT_HOST: ${{ inputs.dbt_host }}
-        DBT_ACCOUNT_ID: ${{ inputs.dbt_account_id }}
         DBT_TOKEN: ${{ inputs.dbt_token }}
+        DBT_PROD_ENV_ID: ${{ inputs.dbt_prod_env_id }}
         RUN_ID: ${{ inputs.run_id }}
         JOB_NAME: ${{ inputs.job_name }}
         ERROR_MESSAGE: ${{ inputs.error_message }}
-      run: |
-        if [ "$AI_PROVIDER" = "claude" ]; then
-          ANALYSIS=$(curl -s https://api.anthropic.com/v1/messages \
-            -H "x-api-key: $AI_API_KEY" \
-            -H "anthropic-version: 2023-06-01" \
-            -H "content-type: application/json" \
-            -d "{
-              \"model\": \"claude-sonnet-4-6\",
-              \"max_tokens\": 1024,
-              \"messages\": [{
-                \"role\": \"user\",
-                \"content\": \"A dbt Cloud job '${JOB_NAME}' (run ID: ${RUN_ID}) failed with error: ${ERROR_MESSAGE}. Please analyze this failure and suggest potential fixes. Be concise and actionable.\"
-              }]
-            }" | jq -r '.content[0].text // "Analysis unavailable"')
-          echo "ANALYSIS<<EOF" >> $GITHUB_OUTPUT
-          echo "$ANALYSIS" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
-        elif [ "$AI_PROVIDER" = "openai" ]; then
-          ANALYSIS=$(curl -s https://api.openai.com/v1/chat/completions \
-            -H "Authorization: Bearer $AI_API_KEY" \
-            -H "Content-Type: application/json" \
-            -d "{
-              \"model\": \"gpt-4o\",
-              \"max_tokens\": 1024,
-              \"messages\": [{
-                \"role\": \"user\",
-                \"content\": \"A dbt Cloud job '${JOB_NAME}' (run ID: ${RUN_ID}) failed with error: ${ERROR_MESSAGE}. Please analyze this failure and suggest potential fixes. Be concise and actionable.\"
-              }]
-            }" | jq -r '.choices[0].message.content // "Analysis unavailable"')
-          echo "ANALYSIS<<EOF" >> $GITHUB_OUTPUT
-          echo "$ANALYSIS" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
-        fi
+      run: uv run --with "pydantic-ai-slim[mcp,openai,anthropic]" python ${{ github.action_path }}/analyze_failure.py
 
     - name: Create GitHub issue
       id: create-issue
