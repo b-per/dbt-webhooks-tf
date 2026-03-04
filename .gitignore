@@ -10,6 +10,7 @@ crash.log
 __pycache__/
 *.pyc
 *.pyo
+.pytest_cache/
 .venv/
 *.egg-info/
 dist/
@@ -21,6 +22,9 @@ builds/
 .idea/
 .vscode/
 *.swp
+
+# Planning docs
+.docs/
 
 # OS
 .DS_Store
