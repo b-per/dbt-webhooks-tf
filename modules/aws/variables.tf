@@ -1,1 +1,59 @@
-# Variables defined in Task 7
+variable "name" {
+  description = "Name prefix for all resources"
+  type        = string
+  default     = "dbt-webhook-proxy"
+}
+
+variable "dbt_api_token" {
+  description = "dbt Cloud API token"
+  type        = string
+  sensitive   = true
+}
+
+variable "dbt_host" {
+  description = "dbt Cloud host"
+  type        = string
+  default     = "cloud.getdbt.com"
+}
+
+variable "github_token" {
+  description = "GitHub token for workflow dispatch"
+  type        = string
+  sensitive   = true
+}
+
+variable "github_repo" {
+  description = "GitHub repository (owner/repo format)"
+  type        = string
+}
+
+variable "webhook_hmac_secret" {
+  description = "HMAC secret from dbt Cloud webhook"
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "consumer_config" {
+  description = "JSON consumer routing config"
+  type        = string
+  default     = "{\"routes\": []}"
+}
+
+variable "log_level" {
+  description = "Log level for the proxy function"
+  type        = string
+  default     = "INFO"
+}
+
+variable "source_dir" {
+  description = "Path to the proxy source code directory"
+  type        = string
+  default     = null
+}
+
+variable "tags" {
+  description = "Tags to apply to all resources"
+  type        = map(string)
+  default     = {}
+}
