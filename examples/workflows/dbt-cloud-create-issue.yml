@@ -1,0 +1,54 @@
+# Example: Add this workflow to your repository
+# .github/workflows/dbt-cloud-create-issue.yml
+name: dbt Cloud — Create Failure Issue
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "dbt Cloud run ID"
+        required: true
+        type: string
+      job_name:
+        description: "dbt Cloud job name"
+        required: true
+        type: string
+      project_name:
+        description: "dbt Cloud project name"
+        required: false
+        type: string
+      environment_name:
+        description: "dbt Cloud environment name"
+        required: false
+        type: string
+      run_url:
+        description: "URL to dbt Cloud run"
+        required: false
+        type: string
+      error_message:
+        description: "Error message"
+        required: false
+        type: string
+
+permissions:
+  issues: write
+
+jobs:
+  create-issue:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create failure issue
+        uses: b-per/tf-dbt-webhooks/.github/actions/create-failure-issue@main
+        with:
+          run_id: ${{ inputs.run_id }}
+          job_name: ${{ inputs.job_name }}
+          project_name: ${{ inputs.project_name }}
+          environment_name: ${{ inputs.environment_name }}
+          run_url: ${{ inputs.run_url }}
+          error_message: ${{ inputs.error_message }}
+          ai_provider: claude
+          ai_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          dbt_token: ${{ secrets.DBT_TOKEN }}
+          dbt_account_id: ${{ secrets.DBT_ACCOUNT_ID }}

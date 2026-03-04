@@ -1,0 +1,25 @@
+# Example: Add this workflow to your repository
+# .github/workflows/merge-queue-ci.yml
+name: Merge Queue — dbt Cloud CI
+
+on:
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  checks: write
+  contents: read
+
+jobs:
+  trigger-dbt-ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Trigger dbt Cloud CI
+        uses: b-per/tf-dbt-webhooks/.github/actions/trigger-dbt-ci@main
+        with:
+          dbt_token: ${{ secrets.DBT_TOKEN }}
+          dbt_account_id: ${{ secrets.DBT_ACCOUNT_ID }}
+          dbt_job_id: ${{ vars.DBT_CI_JOB_ID }}
+          dbt_host: ${{ vars.DBT_HOST }}

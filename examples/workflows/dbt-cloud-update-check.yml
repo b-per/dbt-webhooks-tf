@@ -1,0 +1,46 @@
+# Example: Add this workflow to your repository
+# .github/workflows/dbt-cloud-update-check.yml
+name: dbt Cloud — Update Check Run
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Commit SHA"
+        required: true
+        type: string
+      status:
+        description: "Job status (success/failure)"
+        required: true
+        type: string
+      job_name:
+        description: "dbt Cloud job name"
+        required: false
+        type: string
+        default: "dbt Cloud CI"
+      run_id:
+        description: "dbt Cloud run ID"
+        required: false
+        type: string
+      run_url:
+        description: "URL to dbt Cloud run"
+        required: false
+        type: string
+
+permissions:
+  checks: write
+
+jobs:
+  update-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Update check run
+        uses: b-per/tf-dbt-webhooks/.github/actions/update-check-run@main
+        with:
+          sha: ${{ inputs.sha }}
+          status: ${{ inputs.status }}
+          job_name: ${{ inputs.job_name }}
+          run_id: ${{ inputs.run_id }}
+          run_url: ${{ inputs.run_url }}
