@@ -1,52 +1,13 @@
 """Splunk consumer — sends dbt Cloud model execution data to Splunk HEC."""
 
-import json
 import logging
 import os
 
 import requests
 
+from dbt_cloud import get_model_info
+
 logger = logging.getLogger(__name__)
-
-DISCOVERY_API_URL = "https://metadata.{host}/graphql"
-
-MODEL_INFO_QUERY = """
-query JobModelInfo($jobId: BigInt!, $runId: BigInt) {
-    job(id: $jobId, runId: $runId) {
-        models {
-            name
-            alias
-            uniqueId
-            executeStartedAt
-            executeCompletedAt
-            executionTime
-            status
-            jobId
-            runId
-        }
-    }
-}
-"""
-
-
-def _get_model_info(host: str, token: str, job_id: int, run_id: int) -> list[dict]:
-    """Fetch model execution info from dbt Cloud Discovery API."""
-    url = DISCOVERY_API_URL.format(host=host)
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json",
-    }
-    body = {
-        "query": MODEL_INFO_QUERY,
-        "variables": {"jobId": job_id, "runId": run_id},
-    }
-
-    response = requests.post(url, headers=headers, json=body, timeout=30)
-    response.raise_for_status()
-
-    data = response.json().get("data", {})
-    models = data.get("job", {}).get("models", [])
-    return models
 
 
 def _send_to_splunk(hec_url: str, hec_token: str, events: list[dict], source: str) -> dict:
@@ -92,7 +53,7 @@ def handle(route: object, payload: dict, run_details: dict) -> dict:
         dbt_host = os.environ.get("DBT_HOST", "cloud.getdbt.com")
         dbt_token = os.environ.get("DBT_API_TOKEN", "")
 
-        models = _get_model_info(
+        models = get_model_info(
             host=dbt_host,
             token=dbt_token,
             job_id=job_id,
