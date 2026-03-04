@@ -1,0 +1,64 @@
+name: "Trigger dbt Cloud CI"
+description: "Triggers a dbt Cloud CI job from a merge queue event and creates a pending check run"
+
+inputs:
+  dbt_token:
+    description: "dbt Cloud API token"
+    required: true
+  dbt_account_id:
+    description: "dbt Cloud account ID"
+    required: true
+  dbt_job_id:
+    description: "dbt Cloud job ID"
+    required: true
+  dbt_host:
+    description: "dbt Cloud host URL"
+    required: false
+    default: "https://cloud.getdbt.com"
+  check_name:
+    description: "Name for the check run"
+    required: false
+    default: "dbt Cloud CI"
+
+outputs:
+  run_id:
+    description: "dbt Cloud run ID"
+    value: ${{ steps.trigger.outputs.run_id }}
+  check_run_id:
+    description: "GitHub check run ID"
+    value: ${{ steps.check.outputs.check_run_id }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Create pending check run
+      id: check
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const { data: check } = await github.rest.checks.create({
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            name: '${{ inputs.check_name }}',
+            head_sha: context.sha,
+            status: 'in_progress',
+            started_at: new Date().toISOString(),
+            output: {
+              title: 'dbt Cloud CI Job Triggered',
+              summary: 'Waiting for dbt Cloud to complete the CI job...'
+            }
+          });
+          core.setOutput('check_run_id', check.id);
+
+    - name: Trigger dbt Cloud CI job
+      id: trigger
+      uses: dbt-labs/dbt-cloud-job-action@v7
+      with:
+        dbt_cloud_token: ${{ inputs.dbt_token }}
+        dbt_cloud_account_id: ${{ inputs.dbt_account_id }}
+        dbt_cloud_job_id: ${{ inputs.dbt_job_id }}
+        dbt_cloud_url: ${{ inputs.dbt_host }}
+        cause: '{"merge_group_sha":"${{ github.sha }}"}'
+        git_sha: ${{ github.sha }}
+        wait_for_job: "false"
+        failure_on_error: "false"
