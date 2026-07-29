@@ -28,49 +28,56 @@ runs:
   steps:
     - name: Update check run
       uses: actions/github-script@v7
+      env:
+        # These values come from a dbt Cloud webhook payload; interpolating them
+        # into the script body would let a crafted job name or error string
+        # execute in a step holding a token with checks: write.
+        SHA: ${{ inputs.sha }}
+        STATUS: ${{ inputs.status }}
+        JOB_NAME: ${{ inputs.job_name }}
+        RUN_ID: ${{ inputs.run_id }}
+        RUN_URL: ${{ inputs.run_url }}
+        CHECK_NAME: ${{ inputs.check_name }}
       with:
         script: |
-          const conclusion = '${{ inputs.status }}' === 'success' ? 'success' : 'failure';
-          const title = conclusion === 'success'
-            ? '${{ inputs.job_name }} succeeded'
-            : '${{ inputs.job_name }} failed';
+          const { SHA, STATUS, JOB_NAME, RUN_ID, RUN_URL, CHECK_NAME } = process.env;
+
+          if (!SHA) {
+            core.setFailed('No commit SHA supplied; cannot address a check run.');
+            return;
+          }
+
+          const conclusion = STATUS === 'success' ? 'success' : 'failure';
+          const title = `${JOB_NAME} ${conclusion === 'success' ? 'succeeded' : 'failed'}`;
 
           const summary = [
-            `**Job:** ${{ inputs.job_name }}`,
-            `**Run ID:** ${{ inputs.run_id }}`,
+            `**Job:** ${JOB_NAME}`,
+            `**Run ID:** ${RUN_ID || 'N/A'}`,
             `**Status:** ${conclusion}`,
-            '${{ inputs.run_url }}' ? `**Details:** [${{ inputs.run_url }}](${{ inputs.run_url }})` : '',
+            RUN_URL ? `**Details:** [${RUN_URL}](${RUN_URL})` : '',
           ].filter(Boolean).join('\n');
 
           // Find the existing check run by name and SHA
           const { data: { check_runs } } = await github.rest.checks.listForRef({
             owner: context.repo.owner,
             repo: context.repo.repo,
-            ref: '${{ inputs.sha }}',
-            check_name: '${{ inputs.check_name }}',
+            ref: SHA,
+            check_name: CHECK_NAME,
           });
 
+          const payload = {
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            status: 'completed',
+            conclusion: conclusion,
+            completed_at: new Date().toISOString(),
+            output: { title, summary },
+          };
+
           if (check_runs.length > 0) {
-            await github.rest.checks.update({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              check_run_id: check_runs[0].id,
-              status: 'completed',
-              conclusion: conclusion,
-              completed_at: new Date().toISOString(),
-              output: { title, summary }
-            });
+            await github.rest.checks.update({ ...payload, check_run_id: check_runs[0].id });
             core.info(`Updated check run ${check_runs[0].id} to ${conclusion}`);
           } else {
-            await github.rest.checks.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              name: '${{ inputs.check_name }}',
-              head_sha: '${{ inputs.sha }}',
-              status: 'completed',
-              conclusion: conclusion,
-              completed_at: new Date().toISOString(),
-              output: { title, summary }
-            });
+            await github.rest.checks.create({ ...payload, name: CHECK_NAME, head_sha: SHA });
             core.info(`Created new check run with conclusion ${conclusion}`);
           }

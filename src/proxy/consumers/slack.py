@@ -5,10 +5,12 @@ import os
 
 import requests
 
+from config import Route
+
 logger = logging.getLogger(__name__)
 
 
-def handle(route: object, payload: dict, run_details: dict) -> dict:
+def handle(route: Route, payload: dict, run_details: dict) -> dict:
     """Handle Slack consumer actions."""
     webhook_url = os.environ.get("SLACK_WEBHOOK_URL", "")
 
@@ -17,7 +19,7 @@ def handle(route: object, payload: dict, run_details: dict) -> dict:
         return {"error": "Slack not configured"}
 
     action = route.action
-    data = payload.get("data", {})
+    data = payload.get("data") or {}
     run_id = data.get("runId", 0)
     account_id = payload.get("accountId", 0)
 

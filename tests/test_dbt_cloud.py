@@ -60,3 +60,13 @@ class TestParseCause:
 
     def test_missing_cause(self):
         assert parse_cause({}) == {}
+
+    def test_none_cause(self):
+        assert parse_cause({"cause": None}) == {}
+
+    def test_non_string_cause(self):
+        assert parse_cause({"cause": 12345}) == {}
+
+    def test_json_scalar_cause_is_not_a_dict(self):
+        """json.loads("42") returns an int; consumers call .get() on the result."""
+        assert parse_cause({"cause": "42"}) == {}

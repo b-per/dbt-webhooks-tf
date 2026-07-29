@@ -1,17 +1,55 @@
 locals {
   source_dir           = var.source_dir != null ? var.source_dir : "${path.module}/../../src/proxy"
+  build_dir            = "${path.module}/../../builds/proxy-azure"
   clean_name           = replace(var.name, "-", "")
   consumer_secret_keys = nonsensitive(toset(keys(var.consumer_secrets)))
+
+  # Keep the Function App stack and the interpreter we build wheels for in lockstep.
+  python_version = "3.11"
+
+  # The Python worker adds this path to sys.path; it is where a
+  # SCM_DO_BUILD_DURING_DEPLOYMENT=0 package is expected to carry its deps.
+  deps_subdir = ".python_packages/lib/site-packages"
+
+  source_hash = sha1(join("", [
+    for f in sort(fileset(local.source_dir, "**")) :
+    filesha1("${local.source_dir}/${f}")
+  ]))
 }
 
 data "azurerm_client_config" "current" {}
 
 # --- Package source ---
 
+# With WEBSITE_RUN_FROM_PACKAGE and SCM_DO_BUILD_DURING_DEPLOYMENT=0 nothing
+# installs requirements.txt server-side, so `requests` and `azure-functions`
+# have to be vendored into the zip.
+resource "null_resource" "build" {
+  triggers = {
+    source_hash    = local.source_hash
+    python_version = local.python_version
+  }
+
+  provisioner "local-exec" {
+    # Single-quoted so a checkout path containing spaces does not split
+    # into extra arguments.
+    command = join(" ", [
+      "'${path.module}/../../scripts/build-package.sh'",
+      "'${local.source_dir}'",
+      "'${local.build_dir}'",
+      "'requirements-azure.txt'",
+      "'${local.python_version}'",
+      "'${local.deps_subdir}'",
+    ])
+  }
+}
+
 data "archive_file" "proxy" {
   type        = "zip"
-  source_dir  = local.source_dir
+  source_dir  = local.build_dir
   output_path = "${path.module}/../../builds/proxy-azure.zip"
+
+  depends_on = [null_resource.build]
 }
 
 # --- Storage ---
@@ -40,11 +78,22 @@ resource "azurerm_storage_blob" "proxy" {
   content_md5            = data.archive_file.proxy.output_md5
 }
 
+# A stable timestamp that only moves every rotation_days. Using timestamp()
+# directly would change the SAS — and therefore the app setting — on every
+# single apply, restarting the Function App each time.
+resource "time_rotating" "sas" {
+  rotation_days = var.sas_rotation_days
+}
+
 data "azurerm_storage_account_sas" "func" {
   connection_string = azurerm_storage_account.func.primary_connection_string
   https_only        = true
-  start             = "2026-01-01"
-  expiry            = "2028-01-01"
+
+  # Validity is twice the rotation window so a freshly rotated token always
+  # overlaps the one the running app is still using. Previously hardcoded to
+  # 2026-01-01/2028-01-01, which would have silently expired.
+  start  = time_rotating.sas.rfc3339
+  expiry = timeadd(time_rotating.sas.rfc3339, "${var.sas_rotation_days * 48}h")
 
   resource_types {
     service   = false
@@ -92,6 +141,30 @@ resource "azurerm_role_assignment" "deployer_kv" {
   principal_id         = data.azurerm_client_config.current.object_id
 }
 
+locals {
+  consumer_secret_names = {
+    for k in local.consumer_secret_keys : k => lower(replace(k, "_", "-"))
+  }
+
+  kv_secret_names = concat(
+    ["dbt-api-token", "webhook-hmac-secret", "github-token"],
+    values(local.consumer_secret_names),
+  )
+
+  # Built from the vault URI and secret name rather than from
+  # azurerm_key_vault_secret.*.versionless_id.
+  #
+  # Referencing those resources would make the Function App depend on
+  # var.webhook_hmac_secret, which comes from modules/core -- and modules/core
+  # depends on this module's proxy_url (the app's own hostname). That is a
+  # Terraform dependency cycle. Key Vault references are resolved by the
+  # platform when the app starts, so the constructed string is equivalent.
+  kv_reference = {
+    for name in local.kv_secret_names :
+    name => "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault.proxy.vault_uri}secrets/${name})"
+  }
+}
+
 resource "azurerm_key_vault_secret" "dbt_api_token" {
   name         = "dbt-api-token"
   value        = var.dbt_api_token
@@ -115,13 +188,31 @@ resource "azurerm_key_vault_secret" "github_token" {
 
 resource "azurerm_key_vault_secret" "consumer" {
   for_each     = local.consumer_secret_keys
-  name         = lower(replace(each.key, "_", "-"))
+  name         = local.consumer_secret_names[each.key]
   value        = var.consumer_secrets[each.key]
   key_vault_id = azurerm_key_vault.proxy.id
   depends_on   = [azurerm_role_assignment.deployer_kv]
 }
 
 # --- Function App ---
+
+# A user-assigned identity, so the Key Vault role assignment can be created
+# *before* the Function App exists. With a system-assigned identity the
+# assignment necessarily comes after the app (it needs the app's principal ID),
+# so the app's first start happens without read access and every Key Vault
+# reference resolves empty until someone restarts it.
+resource "azurerm_user_assigned_identity" "proxy" {
+  name                = "id-${var.name}"
+  resource_group_name = var.resource_group_name
+  location            = var.location
+  tags                = var.tags
+}
+
+resource "azurerm_role_assignment" "func_kv" {
+  scope                = azurerm_key_vault.proxy.id
+  role_definition_name = "Key Vault Secrets User"
+  principal_id         = azurerm_user_assigned_identity.proxy.principal_id
+}
 
 resource "azurerm_service_plan" "proxy" {
   name                = "asp-${var.name}"
@@ -142,12 +233,16 @@ resource "azurerm_linux_function_app" "proxy" {
   storage_account_access_key = azurerm_storage_account.func.primary_access_key
 
   identity {
-    type = "SystemAssigned"
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.proxy.id]
   }
+
+  # Which identity resolves the @Microsoft.KeyVault(...) app settings.
+  key_vault_reference_identity_id = azurerm_user_assigned_identity.proxy.id
 
   site_config {
     application_stack {
-      python_version = "3.11"
+      python_version = local.python_version
     }
     ftps_state = "Disabled"
   }
@@ -164,19 +259,24 @@ resource "azurerm_linux_function_app" "proxy" {
       CONSUMER_CONFIG = var.consumer_config
       LOG_LEVEL       = var.log_level
 
-      DBT_API_TOKEN           = "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.dbt_api_token.versionless_id})"
-      DBT_WEBHOOK_HMAC_SECRET = "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.webhook_hmac.versionless_id})"
-      GITHUB_TOKEN            = "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.github_token.versionless_id})"
+      DBT_API_TOKEN           = local.kv_reference["dbt-api-token"]
+      DBT_WEBHOOK_HMAC_SECRET = local.kv_reference["webhook-hmac-secret"]
+      GITHUB_TOKEN            = local.kv_reference["github-token"]
     },
     var.consumer_env_vars,
-    { for k in local.consumer_secret_keys : k => "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.consumer[k].versionless_id})" },
+    { for k, name in local.consumer_secret_names : k => local.kv_reference[name] },
   )
 
   tags = var.tags
-}
 
-resource "azurerm_role_assignment" "func_kv" {
-  scope                = azurerm_key_vault.proxy.id
-  role_definition_name = "Key Vault Secrets User"
-  principal_id         = azurerm_linux_function_app.proxy.identity[0].principal_id
+  # Note: azurerm_key_vault_secret.webhook_hmac is deliberately absent. Its
+  # value comes from modules/core, which depends on this app's hostname, so
+  # depending on it here would recreate the cycle described above. The HMAC
+  # secret lands on the second apply -- see "Bootstrap" in the README.
+  depends_on = [
+    azurerm_role_assignment.func_kv,
+    azurerm_key_vault_secret.dbt_api_token,
+    azurerm_key_vault_secret.github_token,
+    azurerm_key_vault_secret.consumer,
+  ]
 }

@@ -60,17 +60,25 @@ def get_model_info(host: str, token: str, job_id: int, run_id: int) -> list[dict
 
 def parse_cause(run_details: dict) -> dict:
     """Parse JSON-encoded context from the cause field."""
-    cause = run_details.get("cause", "")
-    try:
-        return json.loads(cause)
-    except (json.JSONDecodeError, TypeError):
-        pass
+    cause = run_details.get("cause") or ""
+    if not isinstance(cause, str):
+        logger.warning("Unexpected cause field type: %s", type(cause).__name__)
+        return {}
+    # The cause is free text that may be pure JSON, or prose with an embedded
+    # JSON object (the merge-queue action writes the latter).
+    candidates = [cause]
     start = cause.find("{")
     end = cause.rfind("}")
-    if start != -1 and end != -1:
+    if start != -1 and end > start:
+        candidates.append(cause[start : end + 1])
+
+    for candidate in candidates:
         try:
-            return json.loads(cause[start : end + 1])
+            parsed = json.loads(candidate)
         except (json.JSONDecodeError, TypeError):
-            pass
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+
     logger.warning("Could not parse cause field: %s", cause)
     return {}

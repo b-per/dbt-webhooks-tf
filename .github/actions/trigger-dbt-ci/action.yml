@@ -12,9 +12,12 @@ inputs:
     description: "dbt Cloud job ID"
     required: true
   dbt_host:
-    description: "dbt Cloud host URL"
+    description: >-
+      dbt Cloud host, with or without a scheme. The core Terraform module sets
+      the DBT_HOST repository variable without one (cloud.getdbt.com), so this
+      action normalises it before use.
     required: false
-    default: "https://cloud.getdbt.com"
+    default: "cloud.getdbt.com"
   check_name:
     description: "Name for the check run"
     required: false
@@ -31,15 +34,31 @@ outputs:
 runs:
   using: "composite"
   steps:
+    - name: Normalise dbt Cloud host
+      id: host
+      shell: bash
+      env:
+        DBT_HOST_INPUT: ${{ inputs.dbt_host }}
+      run: |
+        set -euo pipefail
+        host="${DBT_HOST_INPUT}"
+        # dbt-cloud-job-action expects a full URL; accept either form.
+        if [[ "${host}" != http://* && "${host}" != https://* ]]; then
+          host="https://${host}"
+        fi
+        echo "url=${host%/}" >> "$GITHUB_OUTPUT"
+
     - name: Create pending check run
       id: check
       uses: actions/github-script@v7
+      env:
+        CHECK_NAME: ${{ inputs.check_name }}
       with:
         script: |
           const { data: check } = await github.rest.checks.create({
             owner: context.repo.owner,
             repo: context.repo.repo,
-            name: '${{ inputs.check_name }}',
+            name: process.env.CHECK_NAME,
             head_sha: context.sha,
             status: 'in_progress',
             started_at: new Date().toISOString(),
@@ -57,7 +76,7 @@ runs:
         dbt_cloud_token: ${{ inputs.dbt_token }}
         dbt_cloud_account_id: ${{ inputs.dbt_account_id }}
         dbt_cloud_job_id: ${{ inputs.dbt_job_id }}
-        dbt_cloud_url: ${{ inputs.dbt_host }}
+        dbt_cloud_url: ${{ steps.host.outputs.url }}
         cause: '{"merge_group_sha":"${{ github.sha }}"}'
         git_sha: ${{ github.sha }}
         wait_for_job: "false"

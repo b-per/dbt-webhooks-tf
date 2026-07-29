@@ -5,12 +5,14 @@ import os
 
 import requests
 
+from config import Route
+
 logger = logging.getLogger(__name__)
 
 EVENTS_API_URL = "https://events.pagerduty.com/v2/enqueue"
 
 
-def handle(route: object, payload: dict, run_details: dict) -> dict:
+def handle(route: Route, payload: dict, run_details: dict) -> dict:
     """Handle PagerDuty consumer actions."""
     routing_key = os.environ.get("PAGERDUTY_ROUTING_KEY", "")
 
@@ -19,7 +21,7 @@ def handle(route: object, payload: dict, run_details: dict) -> dict:
         return {"error": "PagerDuty not configured"}
 
     action = route.action
-    data = payload.get("data", {})
+    data = payload.get("data") or {}
     run_id = data.get("runId", 0)
     account_id = payload.get("accountId", 0)
 

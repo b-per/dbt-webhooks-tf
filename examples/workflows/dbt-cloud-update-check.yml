@@ -28,16 +28,16 @@ on:
         type: string
 
 permissions:
+  contents: read
   checks: write
 
 jobs:
   update-check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
+      # No checkout needed: the action is fetched from its own repository.
       - name: Update check run
-        uses: b-per/tf-dbt-webhooks/.github/actions/update-check-run@main
+        uses: b-per/dbt-webhooks-tf/.github/actions/update-check-run@main
         with:
           sha: ${{ inputs.sha }}
           status: ${{ inputs.status }}

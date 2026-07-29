@@ -17,6 +17,18 @@ resource "dbtcloud_job" "ci" {
 
   schedule_days = [0, 1, 2, 3, 4, 5, 6]
   schedule_type = "days_of_week"
+
+  lifecycle {
+    # The default ci_job_commands use `state:modified+`, which needs somewhere
+    # to defer to. Without it the job runs but selects nothing, which looks like
+    # a passing CI check.
+    precondition {
+      condition = var.ci_deferring_environment_id != null || !anytrue([
+        for cmd in var.ci_job_commands : can(regex("state:", cmd))
+      ])
+      error_message = "ci_job_commands use state: comparison, so ci_deferring_environment_id must be set (normally your production environment)."
+    }
+  }
 }
 
 # --- dbt Cloud Webhook ---
