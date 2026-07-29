@@ -1,0 +1,17 @@
+# zizmor configuration.
+#
+# The audit this repo cares most about is template-injection: values from dbt
+# Cloud webhook payloads must never be interpolated into a run/script body.
+# That stays at its default severity and fails the build.
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        # Require a tag or branch ref rather than a full commit SHA.
+        #
+        # zizmor's default is hash-pin, which is stricter than this repo's
+        # current convention (`@v4`, `@v5`) and would mean re-pinning every
+        # action by digest plus Dependabot to keep them current. That is a
+        # maintenance policy to adopt deliberately, not a side effect of adding
+        # a linter. ref-pin still catches genuinely unpinned refs like `@main`.
+        "*": ref-pin

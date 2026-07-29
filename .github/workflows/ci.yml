@@ -14,6 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@v5
 
@@ -25,6 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: hashicorp/setup-terraform@v3
         with:
@@ -51,6 +55,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@v5
 
@@ -58,6 +64,6 @@ jobs:
       # run/script body), which is exactly the class of bug the composite
       # actions previously had.
       - name: zizmor
-        run: uvx zizmor --persona=regular .github/
+        run: uvx zizmor --config .github/zizmor.yml .github/
         env:
           GH_TOKEN: ${{ github.token }}
