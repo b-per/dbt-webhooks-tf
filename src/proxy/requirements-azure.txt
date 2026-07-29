@@ -1,0 +1,4 @@
+# Azure Functions ships no packages with the worker when
+# SCM_DO_BUILD_DURING_DEPLOYMENT=0, so the SDK must be vendored into the zip.
+-r requirements.txt
+azure-functions>=1.21,<2

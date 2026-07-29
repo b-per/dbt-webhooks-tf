@@ -25,11 +25,6 @@ variable "dbt_api_token" {
   sensitive   = true
 }
 
-variable "github_repo_owner" {
-  description = "GitHub repository owner"
-  type        = string
-}
-
 variable "github_repo_name" {
   description = "GitHub repository name"
   type        = string

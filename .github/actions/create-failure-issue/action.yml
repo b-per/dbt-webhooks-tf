@@ -25,7 +25,7 @@ inputs:
     required: false
     default: "cloud.getdbt.com"
   dbt_account_id:
-    description: "dbt Cloud account ID"
+    description: "dbt Cloud account ID (required for AI analysis)"
     required: false
   dbt_token:
     description: "dbt Cloud API token (for AI analysis)"
@@ -37,6 +37,17 @@ inputs:
   ai_api_key:
     description: "API key for the AI provider"
     required: false
+  ai_model:
+    description: "Override the pydantic-ai model string, e.g. anthropic:claude-opus-5"
+    required: false
+  pydantic_ai_spec:
+    description: >-
+      Dependency spec installed for the analysis step. Pin this to an exact
+      version in production -- the pydantic-ai MCP API has changed shape across
+      releases, and an unpinned spec means an upstream release can break
+      analysis without any change on your side.
+    required: false
+    default: "pydantic-ai-slim[mcp,openai,anthropic]"
   dbt_prod_env_id:
     description: "dbt Cloud production environment ID (for dbt-mcp AI analysis)"
     required: false
@@ -63,45 +74,73 @@ runs:
     - name: Analyze failure with AI
       id: ai-analysis
       if: inputs.ai_provider != 'none' && inputs.ai_api_key != ''
-      continue-on-error: true
       shell: bash
       env:
         AI_PROVIDER: ${{ inputs.ai_provider }}
         AI_API_KEY: ${{ inputs.ai_api_key }}
+        AI_MODEL: ${{ inputs.ai_model }}
         DBT_HOST: ${{ inputs.dbt_host }}
         DBT_TOKEN: ${{ inputs.dbt_token }}
+        DBT_ACCOUNT_ID: ${{ inputs.dbt_account_id }}
         DBT_PROD_ENV_ID: ${{ inputs.dbt_prod_env_id }}
         RUN_ID: ${{ inputs.run_id }}
         JOB_NAME: ${{ inputs.job_name }}
         ERROR_MESSAGE: ${{ inputs.error_message }}
-      run: uv run --with "pydantic-ai-slim[mcp,openai,anthropic]" python ${{ github.action_path }}/analyze_failure.py
+        PYDANTIC_AI_SPEC: ${{ inputs.pydantic_ai_spec }}
+        ACTION_PATH: ${{ github.action_path }}
+      # No continue-on-error: the script already handles its own failures and
+      # emits a ::warning:: annotation, so a non-zero exit here means something
+      # the script could not anticipate and should be visible.
+      run: uv run --with "$PYDANTIC_AI_SPEC" python "$ACTION_PATH/analyze_failure.py"
 
     - name: Create GitHub issue
       id: create-issue
       uses: actions/github-script@v7
       env:
+        # Every value below originates from a dbt Cloud webhook payload, so none
+        # of them may be interpolated into the script body: a job name
+        # containing a backtick or ${...} would otherwise execute here, in a
+        # step holding a token with issues: write.
         AI_ANALYSIS: ${{ steps.ai-analysis.outputs.ANALYSIS }}
+        JOB_NAME: ${{ inputs.job_name }}
+        RUN_ID: ${{ inputs.run_id }}
+        PROJECT_NAME: ${{ inputs.project_name }}
+        ENVIRONMENT_NAME: ${{ inputs.environment_name }}
+        ERROR_MESSAGE: ${{ inputs.error_message }}
+        RUN_URL: ${{ inputs.run_url }}
+        ISSUE_LABELS: ${{ inputs.issue_labels }}
       with:
         script: |
-          const labels = '${{ inputs.issue_labels }}'.split(',').map(l => l.trim()).filter(Boolean);
-          const aiAnalysis = process.env.AI_ANALYSIS;
+          const {
+            AI_ANALYSIS, JOB_NAME, RUN_ID, PROJECT_NAME,
+            ENVIRONMENT_NAME, ERROR_MESSAGE, RUN_URL, ISSUE_LABELS,
+          } = process.env;
 
-          let body = [
+          const labels = (ISSUE_LABELS || '')
+            .split(',')
+            .map((l) => l.trim())
+            .filter(Boolean);
+
+          // Escape pipes so a value containing one cannot break the table out
+          // of its cell.
+          const cell = (v) => (v || 'N/A').replace(/\|/g, '\\|');
+
+          const body = [
             `## dbt Cloud Job Failure`,
             ``,
             `| Field | Value |`,
             `|-------|-------|`,
-            `| **Job** | ${{ inputs.job_name }} |`,
-            `| **Run ID** | ${{ inputs.run_id }} |`,
-            `| **Project** | ${{ inputs.project_name || 'N/A' }} |`,
-            `| **Environment** | ${{ inputs.environment_name || 'N/A' }} |`,
-            `| **Error** | ${{ inputs.error_message || 'Unknown' }} |`,
-            `| **Run URL** | ${{ inputs.run_url || 'N/A' }} |`,
+            `| **Job** | ${cell(JOB_NAME)} |`,
+            `| **Run ID** | ${cell(RUN_ID)} |`,
+            `| **Project** | ${cell(PROJECT_NAME)} |`,
+            `| **Environment** | ${cell(ENVIRONMENT_NAME)} |`,
+            `| **Error** | ${cell(ERROR_MESSAGE)} |`,
+            `| **Run URL** | ${cell(RUN_URL)} |`,
             ``,
           ];
 
-          if (aiAnalysis) {
-            body.push(`## AI Analysis`, ``, aiAnalysis, ``);
+          if (AI_ANALYSIS) {
+            body.push(`## AI Analysis`, ``, AI_ANALYSIS, ``);
           }
 
           body.push(
@@ -112,7 +151,7 @@ runs:
           const { data: issue } = await github.rest.issues.create({
             owner: context.repo.owner,
             repo: context.repo.repo,
-            title: `[dbt Cloud] Job failure: ${{ inputs.job_name }} (Run #${{ inputs.run_id }})`,
+            title: `[dbt Cloud] Job failure: ${JOB_NAME} (Run #${RUN_ID})`,
             body: body.join('\n'),
             labels: labels,
           });

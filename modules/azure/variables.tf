@@ -76,6 +76,12 @@ variable "source_dir" {
   default     = null
 }
 
+variable "sas_rotation_days" {
+  description = "How often the storage SAS used for WEBSITE_RUN_FROM_PACKAGE is rotated. Tokens are issued with twice this validity so a rotated token overlaps the one in use."
+  type        = number
+  default     = 90
+}
+
 variable "tags" {
   description = "Tags to apply to all resources"
   type        = map(string)

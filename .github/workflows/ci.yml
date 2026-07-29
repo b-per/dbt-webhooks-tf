@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Proxy tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Run tests
+        run: uv run --with-requirements requirements-dev.txt pytest -q
+
+  terraform:
+    name: Terraform fmt & validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: terraform fmt
+        run: terraform fmt -recursive -check -diff
+
+      # Each module is validated on its own. Note this does NOT exercise the
+      # composition in the README, so it cannot catch cross-module dependency
+      # cycles -- those only surface when planning a root config that wires
+      # modules/core to a cloud module.
+      - name: terraform validate
+        run: |
+          set -euo pipefail
+          for dir in modules/*/; do
+            echo "==> ${dir}"
+            terraform -chdir="${dir}" init -backend=false -input=false
+            terraform -chdir="${dir}" validate
+          done
+
+  actions:
+    name: Lint workflows and actions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      # zizmor flags template injection (${{ inputs.* }} expanded into a
+      # run/script body), which is exactly the class of bug the composite
+      # actions previously had.
+      - name: zizmor
+        run: uvx zizmor --persona=regular .github/
+        env:
+          GH_TOKEN: ${{ github.token }}

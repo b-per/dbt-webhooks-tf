@@ -51,3 +51,47 @@ class TestLoadRoutes:
         with patch.dict(os.environ, {}, clear=True):
             routes = load_routes()
             assert routes == []
+
+    def test_invalid_json_does_not_raise(self):
+        with patch.dict(os.environ, {"CONSUMER_CONFIG": "not json{"}):
+            assert load_routes() == []
+
+    def test_unknown_keys_are_ignored(self):
+        """Additive config from a newer Terraform module must not hard-fail an
+        older proxy build."""
+        config = json.dumps({
+            "routes": [{
+                "event_type": "job.run.completed",
+                "job_ids": [],
+                "consumer": "slack",
+                "action": "post_run_summary",
+                "some_future_field": "x",
+            }]
+        })
+        with patch.dict(os.environ, {"CONSUMER_CONFIG": config}):
+            routes = load_routes()
+            assert len(routes) == 1
+            assert routes[0].consumer == "slack"
+
+    def test_malformed_entry_is_skipped(self):
+        config = json.dumps({
+            "routes": [
+                {"event_type": "job.run.completed"},
+                {"event_type": "job.run.errored", "job_ids": [], "consumer": "slack", "action": "post_run_summary"},
+            ]
+        })
+        with patch.dict(os.environ, {"CONSUMER_CONFIG": config}):
+            routes = load_routes()
+            assert len(routes) == 1
+            assert routes[0].event_type == "job.run.errored"
+
+
+class TestRouteMatchesMissingJobId:
+    def test_none_job_id_does_not_match_scoped_route(self, make_route):
+        """A payload with no jobId must not match a job-scoped route."""
+        route = make_route(job_ids=[10])
+        assert route.matches("job.run.completed", None) is False
+
+    def test_none_job_id_matches_catch_all_route(self, make_route):
+        route = make_route(job_ids=[])
+        assert route.matches("job.run.completed", None) is True

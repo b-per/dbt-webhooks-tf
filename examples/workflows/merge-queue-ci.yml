@@ -14,12 +14,12 @@ jobs:
   trigger-dbt-ci:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
+      # No checkout needed: the action is fetched from its own repository and
+      # does not read this repo's working tree.
       - name: Trigger dbt Cloud CI
-        uses: b-per/tf-dbt-webhooks/.github/actions/trigger-dbt-ci@main
+        uses: b-per/dbt-webhooks-tf/.github/actions/trigger-dbt-ci@main
         with:
           dbt_token: ${{ secrets.DBT_TOKEN }}
           dbt_account_id: ${{ secrets.DBT_ACCOUNT_ID }}
           dbt_job_id: ${{ vars.DBT_CI_JOB_ID }}
-          dbt_host: ${{ vars.DBT_HOST }}
+          dbt_host: ${{ vars.DBT_HOST || 'cloud.getdbt.com' }}

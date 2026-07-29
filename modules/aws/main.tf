@@ -1,13 +1,46 @@
 locals {
   source_dir = var.source_dir != null ? var.source_dir : "${path.module}/../../src/proxy"
+  build_dir  = "${path.module}/../../builds/proxy-aws"
+
+  # Keep the Lambda runtime and the interpreter we build wheels for in lockstep.
+  python_version = "3.12"
+
+  # Rebuild whenever the source or the pinned dependency set changes.
+  source_hash = sha1(join("", [
+    for f in sort(fileset(local.source_dir, "**")) :
+    filesha1("${local.source_dir}/${f}")
+  ]))
 }
 
 # --- Package Lambda ---
 
+# The Lambda runtime provides boto3 but not `requests`, and Terraform will not
+# install requirements.txt for us, so dependencies are vendored into the zip.
+resource "null_resource" "build" {
+  triggers = {
+    source_hash    = local.source_hash
+    python_version = local.python_version
+  }
+
+  provisioner "local-exec" {
+    # Single-quoted so a checkout path containing spaces does not split
+    # into extra arguments.
+    command = join(" ", [
+      "'${path.module}/../../scripts/build-package.sh'",
+      "'${local.source_dir}'",
+      "'${local.build_dir}'",
+      "'requirements.txt'",
+      "'${local.python_version}'",
+    ])
+  }
+}
+
 data "archive_file" "proxy" {
   type        = "zip"
-  source_dir  = local.source_dir
+  source_dir  = local.build_dir
   output_path = "${path.module}/../../builds/proxy-aws.zip"
+
+  depends_on = [null_resource.build]
 }
 
 # --- Secrets Manager ---
@@ -79,7 +112,7 @@ resource "aws_lambda_function" "proxy" {
   function_name    = var.name
   role             = aws_iam_role.lambda.arn
   handler          = "main_aws.handler"
-  runtime          = "python3.12"
+  runtime          = "python${local.python_version}"
   timeout          = 30
   memory_size      = 128
   filename         = data.archive_file.proxy.output_path

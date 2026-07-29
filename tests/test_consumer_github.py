@@ -29,7 +29,7 @@ class TestUpdateCheckRun:
     @patch("consumers.github.requests.post")
     @patch("consumers.github.parse_cause")
     def test_failure_status(self, mock_cause, mock_post, make_route, sample_payload, sample_run_details):
-        mock_cause.return_value = {}
+        mock_cause.return_value = {"merge_group_sha": "abc123"}
         mock_resp = MagicMock(status_code=204)
         mock_post.return_value = mock_resp
         sample_payload["data"]["runStatus"] = "Error"
@@ -42,6 +42,24 @@ class TestUpdateCheckRun:
 
         body = mock_post.call_args[1]["json"]
         assert body["inputs"]["status"] == "failure"
+
+    @patch("consumers.github.requests.post")
+    @patch("consumers.github.parse_cause")
+    def test_skips_dispatch_without_merge_group_sha(
+        self, mock_cause, mock_post, make_route, sample_payload, sample_run_details
+    ):
+        """Dispatching with an empty sha only produces a confusing failure in
+        the downstream workflow, which cannot address a check run without one."""
+        mock_cause.return_value = {}
+
+        route = make_route(consumer="github", action="update_check_run")
+        env = {"GITHUB_TOKEN": "ghp_test", "GITHUB_REPO": "owner/repo"}
+
+        with patch.dict(os.environ, env, clear=True):
+            result = handle(route=route, payload=sample_payload, run_details=sample_run_details)
+
+        assert result["status"] == "skipped"
+        mock_post.assert_not_called()
 
 
 class TestCreateFailureIssue:

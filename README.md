@@ -82,12 +82,44 @@ sequenceDiagram
 - A dbt Cloud account with API access
 - A GitHub repository
 - Cloud provider credentials (AWS, GCP, or Azure)
+- Python 3 and `pip` on the machine running `terraform apply` — the AWS and
+  Azure modules vendor the proxy's dependencies into the deployment package via
+  [`scripts/build-package.sh`](scripts/build-package.sh), because neither
+  platform installs `requirements.txt` for you. GCP's buildpack does, so that
+  module only stages the source.
+
+### Bootstrap: the HMAC secret needs two applies
+
+dbt Cloud generates the webhook's HMAC secret when the webhook is created, and
+creating the webhook requires the proxy's URL. The proxy in turn needs the
+secret to validate incoming requests. That ordering cannot be satisfied in a
+single pass, so the first apply deploys a proxy that has no usable secret yet:
+
+1. **First apply.** The function and the dbt Cloud webhook are both created.
+   `module.core.webhook_hmac_secret` is now known, but the deployed function is
+   still holding a placeholder, so it rejects every request with `401`.
+2. **Second apply.** The secret is written to the cloud provider's secret store
+   and picked up by the function.
+
+```bash
+terraform apply   # creates the function and the webhook
+terraform apply   # propagates the generated HMAC secret
+```
+
+Both applies are run from the same configuration — no `-target` needed. The
+modules deliberately avoid making the function depend on the HMAC secret's
+value, which would otherwise be a dependency cycle.
+
+The proxy **fails closed** throughout: with no secret configured it returns
+`500`, and with the placeholder it returns `401`. It never accepts an unsigned
+request. On AWS and GCP the new value is picked up on the next cold start; on
+Azure, restart the Function App if you do not want to wait.
 
 ### AWS Example
 
 ```hcl
 module "proxy" {
-  source = "github.com/b-per/tf-dbt-webhooks//modules/aws"
+  source = "github.com/b-per/dbt-webhooks-tf//modules/aws"
 
   name        = "dbt-webhook-proxy"
   dbt_api_token   = var.dbt_api_token
@@ -102,15 +134,16 @@ module "proxy" {
 }
 
 module "core" {
-  source = "github.com/b-per/tf-dbt-webhooks//modules/core"
+  source = "github.com/b-per/dbt-webhooks-tf//modules/core"
 
   dbt_account_id     = 12345
   dbt_project_id     = 67890
   dbt_environment_id = 11111
+  # Required: the default ci_job_commands use state:modified+ comparison.
+  ci_deferring_environment_id = 22222
   dbt_api_token      = var.dbt_api_token
   dbt_host           = var.dbt_host
 
-  github_repo_owner = "my-org"
   github_repo_name  = "my-repo"
   github_token      = var.github_token
 
@@ -122,7 +155,7 @@ module "core" {
 
 ```hcl
 module "proxy" {
-  source = "github.com/b-per/tf-dbt-webhooks//modules/gcp"
+  source = "github.com/b-per/dbt-webhooks-tf//modules/gcp"
 
   name        = "dbt-webhook-proxy"
   project_id  = "my-gcp-project"
@@ -139,15 +172,16 @@ module "proxy" {
 }
 
 module "core" {
-  source = "github.com/b-per/tf-dbt-webhooks//modules/core"
+  source = "github.com/b-per/dbt-webhooks-tf//modules/core"
 
   dbt_account_id     = 12345
   dbt_project_id     = 67890
   dbt_environment_id = 11111
+  # Required: the default ci_job_commands use state:modified+ comparison.
+  ci_deferring_environment_id = 22222
   dbt_api_token      = var.dbt_api_token
   dbt_host           = var.dbt_host
 
-  github_repo_owner = "my-org"
   github_repo_name  = "my-repo"
   github_token      = var.github_token
 
@@ -159,7 +193,7 @@ module "core" {
 
 ```hcl
 module "proxy" {
-  source = "github.com/b-per/tf-dbt-webhooks//modules/azure"
+  source = "github.com/b-per/dbt-webhooks-tf//modules/azure"
 
   name                = "dbt-webhook-proxy"
   resource_group_name = "my-resource-group"
@@ -176,15 +210,16 @@ module "proxy" {
 }
 
 module "core" {
-  source = "github.com/b-per/tf-dbt-webhooks//modules/core"
+  source = "github.com/b-per/dbt-webhooks-tf//modules/core"
 
   dbt_account_id     = 12345
   dbt_project_id     = 67890
   dbt_environment_id = 11111
+  # Required: the default ci_job_commands use state:modified+ comparison.
+  ci_deferring_environment_id = 22222
   dbt_api_token      = var.dbt_api_token
   dbt_host           = var.dbt_host
 
-  github_repo_owner = "my-org"
   github_repo_name  = "my-repo"
   github_token      = var.github_token
 
@@ -205,8 +240,14 @@ After deploying the Terraform modules, add the example workflow files to your re
 | Workflow | Permission |
 |----------|-----------|
 | `merge-queue-ci.yml` | `checks: write`, `contents: read` |
-| `dbt-cloud-update-check.yml` | `checks: write` |
-| `dbt-cloud-create-issue.yml` | `issues: write` |
+| `dbt-cloud-update-check.yml` | `checks: write`, `contents: read` |
+| `dbt-cloud-create-issue.yml` | `issues: write`, `contents: read` |
+
+Values reaching these workflows (job names, error messages) originate from dbt
+Cloud webhook payloads, so the actions pass them to `actions/github-script` via
+`env:` and read them from `process.env` rather than interpolating them into the
+script body — otherwise a job name containing a backtick or `${...}` would
+execute in a step holding a write-scoped token.
 
 ## Consumer Routing
 
@@ -256,7 +297,7 @@ Consumers beyond GitHub require additional credentials passed via `consumer_secr
 
 ```hcl
 module "proxy" {
-  source = "github.com/b-per/tf-dbt-webhooks//modules/aws"
+  source = "github.com/b-per/dbt-webhooks-tf//modules/aws"
   # ... other vars ...
 
   consumer_secrets = {
@@ -289,7 +330,7 @@ module "core" {
 
 ```hcl
 module "proxy" {
-  source = "github.com/b-per/tf-dbt-webhooks//modules/aws"
+  source = "github.com/b-per/dbt-webhooks-tf//modules/aws"
   # ... other vars ...
 
   consumer_env_vars = {
