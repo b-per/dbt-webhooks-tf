@@ -82,6 +82,21 @@ sequenceDiagram
 - A dbt Cloud account with API access
 - A GitHub repository
 - Cloud provider credentials (AWS, GCP, or Azure)
+- A compatible provider version. Each module bounds its provider at the next
+  major, so a root configuration pinned outside these ranges will fail to
+  resolve rather than silently deploying against an untested schema:
+
+  | Module | Provider | Constraint |
+  |--------|----------|------------|
+  | `aws` | `hashicorp/aws` | `>= 5.0, < 7.0` |
+  | `gcp` | `hashicorp/google` | `>= 6.0, < 8.0` |
+  | `azure` | `hashicorp/azurerm` | `>= 4.0, < 5.0` |
+  | `core` | `dbt-labs/dbtcloud`, `integrations/github` | `~> 1.0`, `~> 6.0` |
+
+  The azurerm bound is the one most likely to bite: the module is written
+  against the 4.x storage schema, and 5.x replaced
+  `storage_account_name`/`storage_container_name` on `azurerm_storage_blob`
+  with `storage_container_id`. Migrating to azurerm 5.x is outstanding work.
 - Python 3 and `pip` on the machine running `terraform apply` — the AWS and
   Azure modules vendor the proxy's dependencies into the deployment package via
   [`scripts/build-package.sh`](scripts/build-package.sh), because neither
@@ -233,7 +248,37 @@ After deploying the Terraform modules, add the example workflow files to your re
 
 1. **Copy workflows** from [`examples/workflows/`](examples/workflows/) to your repo's `.github/workflows/`
 2. **Verify secrets** — the Terraform core module automatically sets `DBT_TOKEN`, `DBT_ACCOUNT_ID`, `DBT_CI_JOB_ID`, and `DBT_HOST` in your repository
-3. **For AI analysis** (optional) — add `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` to your repository secrets
+3. **For AI analysis** (optional) — add `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` to your repository secrets, then set `ai_provider` and `ai_api_key` on the
+   `create-failure-issue` action. See below — the analysis needs more than the API key.
+
+### AI failure analysis
+
+The `create-failure-issue` action can attach a root-cause analysis to the issue.
+It runs [dbt-mcp](https://github.com/dbt-labs/dbt-mcp) via
+[pydantic-ai](https://ai.pydantic.dev/), so the model can call
+`get_job_run_error` and read the compiled SQL and logs rather than guessing from
+the error string.
+
+| Input | Required | Notes |
+|-------|----------|-------|
+| `ai_provider` | yes | `claude`, `openai`, or `none` (default) |
+| `ai_api_key` | yes | Skipped entirely if empty, so analysis is opt-in |
+| `dbt_token` | yes | dbt Cloud API token |
+| `dbt_account_id` | **yes** | dbt-mcp resolves the run through the Admin API and cannot work without it |
+| `ai_model` | no | Override the pydantic-ai model string, e.g. `anthropic:claude-opus-5` |
+| `pydantic_ai_spec` | no | **Pin this.** Defaults to an unpinned `pydantic-ai-slim[mcp,openai,anthropic]` |
+| `dbt_prod_env_id` | no | dbt Cloud production environment ID |
+
+Two things worth knowing before you enable it:
+
+- **Pin `pydantic_ai_spec` to an exact version.** The default is unpinned, so an
+  upstream release can change the MCP API shape and break analysis with no
+  change on your side. The action tolerates both known shapes (`toolsets=` and
+  `mcp_servers=` + `run_mcp_servers()`) by inspecting the installed signature,
+  but that is a compatibility shim, not a substitute for a pin.
+- **Failures are non-fatal but visible.** If analysis fails the issue is still
+  created, with the cause recorded in the body and surfaced as a `::warning::`
+  annotation. It does not silently degrade.
 
 ### Required Permissions
 
@@ -284,10 +329,40 @@ The proxy routes events based on a JSON config passed as an environment variable
 | `github` | `update_check_run` | — | — | Updates a GitHub check run (for merge queue CI flow) |
 | `github` | `create_failure_issue` | — | — | Creates a GitHub issue with optional AI analysis |
 | `splunk` | `send_model_info` | `SPLUNK_HEC_TOKEN` | `SPLUNK_HEC_URL` | Sends per-model execution data to Splunk HEC via Discovery API |
-| `datadog` | `send_model_info` | `DATADOG_API_KEY` | `DATADOG_SITE` | Sends per-model execution data to Datadog Logs API |
+| `datadog` | `send_model_info` | `DATADOG_API_KEY` | `DATADOG_SITE` | Sends per-model execution data to Datadog Logs API (see log shape below) |
 | `pagerduty` | `create_incident` | `PAGERDUTY_ROUTING_KEY` | — | Creates a PagerDuty incident, dedup by run ID |
 | `slack` | `post_run_summary` | `SLACK_WEBHOOK_URL` | — | Posts a Block Kit message to a Slack channel |
 | `teams` | `post_run_summary` | `TEAMS_WEBHOOK_URL` | — | Posts an Adaptive Card to a Teams channel |
+
+Both `send_model_info` consumers batch their requests (Splunk 100 events per HEC
+request, Datadog 500 per Logs request), so a project with hundreds of models
+does not exhaust the function timeout.
+
+#### Datadog log shape
+
+The Logs intake expects `message` to be a string, so each model is sent twice:
+once serialised into `message`, and once as structured attributes under `dbt`.
+Query the `dbt` attributes — `message` is for display only.
+
+```json
+{
+  "ddsource": "dbt-cloud",
+  "ddtags": "job_id:123,run_id:456",
+  "service": "dbt-cloud",
+  "hostname": "cloud.getdbt.com",
+  "message": "{\"name\": \"orders\", \"status\": \"success\", ...}",
+  "dbt": {
+    "name": "orders",
+    "uniqueId": "model.project.orders",
+    "status": "success",
+    "executionTime": 60.0,
+    "jobName": "Daily Build",
+    "projectName": "Analytics",
+    "environmentName": "Production",
+    "runStatus": "Success"
+  }
+}
+```
 
 ### Consumer Configuration
 
